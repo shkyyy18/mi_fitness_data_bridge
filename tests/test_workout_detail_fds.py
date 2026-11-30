@@ -21,11 +21,13 @@ from mi_fitness_mcp.adapters.fds import (
     FDS_HEADER_META_LEN,
     TYPE_CADENCE,
     TYPE_CALORIES,
+    TYPE_CYCLE_CADENCE,
     TYPE_DISTANCE,
     TYPE_HEIGHT_VALUE,
     TYPE_HR,
     TYPE_INTEGER_KM,
     TYPE_PACE,
+    TYPE_SPEED,
     FdsParseError,
     build_fds_suffix,
     decrypt_fds_blob,
@@ -355,7 +357,7 @@ def _workout_row(**overrides):
     return values
 
 
-async def _run_fetch_detail(workout):
+async def _run_fetch_detail(workout, *, sport_blob=None):
     from urllib.parse import parse_qs
 
     import httpx
@@ -369,6 +371,8 @@ async def _run_fetch_detail(workout):
     adapter._connected = True
     adapter.request_retries = 1
     observed: dict = {}
+    if sport_blob is None:
+        sport_blob = _sport_blob()
 
     def fds_reply(request):
         form = parse_qs(request.content.decode("utf-8"))
@@ -391,7 +395,7 @@ async def _run_fetch_detail(workout):
             suffix = item["suffix"]
             file_byte = base64.urlsafe_b64decode(suffix.split("_")[0] + "==")[5]
             file_type = file_byte & 0x03
-            blob = _sport_blob() if file_type == 0 else _gps_blob()
+            blob = sport_blob if file_type == 0 else _gps_blob()
             result[f"{suffix}_{item['timestamp']}"] = {
                 "url": BASE + CDN_PATH,
                 "obj_key": _b64url(key),
@@ -444,6 +448,22 @@ async def test_fetch_workout_detail_end_to_end():
 
 
 @pytest.mark.asyncio
+async def test_fetch_cycling_workout_detail_keeps_heart_rate_and_gps():
+    workout = _workout_row(proto_type=23, report_version=5)
+    start = workout["report_time"]
+    blob = struct.pack("<IBBB", start, 32, 5, 23) + b"\x00\xcc\xcc\xcc"
+    blob += bytes(4) + struct.pack("<II", 1, start) + bytes(11)
+    blob += struct.pack("<BBBBHB", 0x21, 140, 0x81, 30, 350, 85)
+
+    samples, gps_points, _ = await _run_fetch_detail(workout, sport_blob=blob)
+
+    assert len(samples) == len(gps_points) == 1
+    assert samples[0].heart_rate_bpm == 140
+    assert samples[0].speed_mps is None
+    assert samples[0].cadence is None
+
+
+@pytest.mark.asyncio
 async def test_fetch_workout_detail_skips_without_metadata():
     adapter = MiFitnessCloudAdapter(user_id="u", pass_token="t")
     samples, gps_points = await adapter.fetch_workout_detail({"workout_id": "wo-1"})
@@ -486,6 +506,32 @@ def test_sport_record_proto22_step_config_roundtrip():
     assert samples[1][TYPE_CADENCE] == 172
     # 海拔通道 v9 才引入：v5 blob 中不存在。
     assert TYPE_HEIGHT_VALUE not in samples[0]
+
+
+@pytest.mark.parametrize(
+    ("version", "validity", "summary_bytes"),
+    [
+        (1, b"\xcc\xcc", 1),
+        (2, b"\xcc\xcc", 5),
+        (3, b"\xcc\xcc\xcc", 5),
+        (4, b"\xcc\xcc\xcc", 7),
+        (5, b"\xcc\xcc\xcc", 11),
+    ],
+)
+def test_sport_record_proto23_uses_cycling_layout(version, validity, summary_bytes):
+    start = 1790000000
+    blob = struct.pack("<IBBB", start, 32, version, 23) + b"\x00" + validity
+    blob += bytes(4) + struct.pack("<II", 2, start) + bytes(summary_bytes)
+    expected = []
+    for heart_rate, cadence in ((140, 85), (142, 89)):
+        blob += bytes((0x21, heart_rate, 0x81, 30))
+        record = {TYPE_CALORIES: 2, TYPE_HR: heart_rate, TYPE_INTEGER_KM: 1, TYPE_DISTANCE: 30}
+        if version >= 3:
+            blob += struct.pack("<HB", 350, cadence)
+            record.update({TYPE_SPEED: 350, TYPE_CYCLE_CADENCE: cadence})
+        expected.append(record)
+
+    assert parse_sport_record(blob, 23) == [(start, expected)]
 
 
 def test_sport_record_proto22_v9_data_valid_length():

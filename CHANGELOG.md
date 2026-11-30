@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Decode outdoor cycling (`proto_type` 23, tested record versions 1–5) with its own validity header, summary and sample layout, following kevinkwee/Mi-Fitness-Sync (MIT). Synthetic regressions cover the sample-count error tracked in Issue #24. Version 6 still has a validity-table mismatch, as does outdoor step (`proto_type` 22) version 9.
+
 - Use ASCII status markers in setup, doctor and sync so strict GBK terminals can display diagnostics without an emoji encoding exception. Synthetic GBK-stream regression checks cover successful, failed and partial operations; this does not establish a fix for upstream login failures.
 
 - Correct body measurements: convert upstream muscle percentage to `muscle_mass_kg` using the same record's weight. Missing, zero-default or invalid percentages remain unavailable without discarding valid weight readings. Reject non-finite weights. Existing cached rows require an explicit date-range body-measurement re-sync after installing this fix; exporting alone does not repair them. Covered by synthetic conversion and repeated-upsert tests (Issue #20).

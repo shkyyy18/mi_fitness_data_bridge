@@ -1191,7 +1191,8 @@ class MiFitnessCloudAdapter(DataAdapter):
                                     ),
                                     speed_mps=(
                                         float(record[TYPE_SPEED])
-                                        if TYPE_SPEED in record
+                                        # The outdoor cycling record's speed scale is unverified.
+                                        if TYPE_SPEED in record and proto_type != 23
                                         else None
                                     ),
                                     altitude_m=(

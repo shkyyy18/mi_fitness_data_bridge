@@ -216,6 +216,7 @@ TYPE_INTEGER_KM = 6
 TYPE_DISTANCE = 9
 TYPE_HEIGHT_VALUE = 87
 TYPE_CADENCE = 49
+TYPE_CYCLE_CADENCE = 50
 TYPE_SPEED = 51
 TYPE_RUNNING_POWER = 57
 
@@ -235,10 +236,10 @@ OUTDOOR_CONFIG = _RecordConfig(
     ],
 )
 
-# 户外计步类（proto 22，含 23 共用结构）：本机户外跑步上报为 22。
+# 户外计步类（proto 22）：本机户外跑步上报为 22。
 # 通道表与 dataValid 长度来自上游 OutdoorStepRecordParser / OutdoorNoStepRecordParser。
 STEP_CONFIG = _RecordConfig(
-    proto_types=frozenset({22, 23}),
+    proto_types=frozenset({22}),
     it_summary_types=(
         OneDimenType(41, 1, 1),
         OneDimenType(43, 4, 3),
@@ -264,6 +265,29 @@ STEP_CONFIG = _RecordConfig(
         FourDimenType(TYPE_RUNNING_POWER, 2, 6),
         FourDimenType(79, 2, 8),
         FourDimenType(80, 2, 8),
+    ],
+)
+
+# Outdoor cycling (proto 23) uses the OutdoorNoStepRecordParser layout from Mi-Fitness-Sync.
+OUTDOOR_NO_STEP_CONFIG = _RecordConfig(
+    proto_types=frozenset({23}),
+    it_summary_types=(
+        OneDimenType(41, 1, 1),
+        OneDimenType(43, 4, 2),
+        OneDimenType(78, 4, 5),
+        OneDimenType(58, 2, 4),
+    ),
+    pause_init_types=(OneDimenType(0, 4, 1),),
+    data_valid_len={1: 2, 2: 2, 3: 3, 4: 3, 5: 3, 6: 3},
+    four_dimen_types=[
+        FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
+        FourDimenType(TYPE_HR, 1, 1),
+        FourDimenType(TYPE_HEIGHT_VALUE, 4, 6),
+        FourDimenType(TYPE_INTEGER_KM, 2, 6, high_start_bit=15, high_bit_count=1),
+        FourDimenType(TYPE_INTEGER_KM, 1, 1, high_start_bit=7, high_bit_count=1),
+        FourDimenType(TYPE_DISTANCE, 1, 1),
+        FourDimenType(TYPE_SPEED, 2, 3),
+        FourDimenType(TYPE_CYCLE_CADENCE, 1, 3),
     ],
 )
 
@@ -316,7 +340,13 @@ FREE_TRAINING_CONFIG = _RecordConfig(
     ],
 )
 
-_RECORD_CONFIGS = (OUTDOOR_CONFIG, STEP_CONFIG, INDOOR_RUN_CONFIG, FREE_TRAINING_CONFIG)
+_RECORD_CONFIGS = (
+    OUTDOOR_CONFIG,
+    STEP_CONFIG,
+    OUTDOOR_NO_STEP_CONFIG,
+    INDOOR_RUN_CONFIG,
+    FREE_TRAINING_CONFIG,
+)
 
 # 通道表按位置解析；valid_map 以 type_id 为键，重复通道（INTEGER_KM 新旧
 # 两种宽度并存）沿用上游语义：后出现的覆盖前者的有效性位。
