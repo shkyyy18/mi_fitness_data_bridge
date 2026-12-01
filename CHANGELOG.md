@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Retain additional Xiaomi sport-report metrics and decoded workout channels in the local cache and JSON/CSV exports. Add synthetic compatibility coverage for outdoor cycling v7, indoor running v9 and elliptical detail records.
+
 - Decode outdoor step v9 and outdoor cycling formats with their own channel layouts. Retry workout heart-rate detail when the cache contains only GPS or samples without heart rate. Distinguish missing sport detail files, parse failures, and files without heart-rate samples.
 
 - Import workout training load and recovery time when Mi Fitness returns `train_load` and `recover_time`. Existing fields keep their precedence, and recovery time retains the upstream unit.

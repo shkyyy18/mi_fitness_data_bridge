@@ -155,6 +155,7 @@ class Database:
                     report_version INTEGER,
                     report_time INTEGER,
                     tz_in_15min INTEGER,
+                    source_metrics TEXT,
                     UNIQUE(user_id, workout_id)
                 )
             """)
@@ -187,6 +188,7 @@ class Database:
                 ("report_version", "INTEGER"),
                 ("report_time", "INTEGER"),
                 ("tz_in_15min", "INTEGER"),
+                ("source_metrics", "TEXT"),
             ):
                 if column_name not in workout_columns:
                     conn.execute(f"ALTER TABLE workouts ADD COLUMN {column_name} {column_ddl}")
@@ -215,6 +217,7 @@ class Database:
                     pace_sec_per_km REAL,
                     speed_mps REAL,
                     altitude_m REAL,
+                    source_channels TEXT,
                     UNIQUE(user_id, workout_id, offset_seconds)
                 )
             """)
@@ -229,6 +232,7 @@ class Database:
                 ("pace_sec_per_km", "REAL"),
                 ("speed_mps", "REAL"),
                 ("altitude_m", "REAL"),
+                ("source_channels", "TEXT"),
             ):
                 if column_name not in detail_columns:
                     conn.execute(
@@ -534,7 +538,7 @@ class Database:
                     sleep.time_awake_minutes,
                     sleep.sleep_score,
                     sleep.is_nap,
-                    json.dumps([s.model_dump() for s in sleep.stages]),
+                    json.dumps([s.model_dump(mode="json", exclude_none=True) for s in sleep.stages]),
                     sleep.sleep_score_source,
                 ),
             )
@@ -563,10 +567,10 @@ class Database:
                     max_height_m, min_height_m, rise_height_m, fall_height_m,
                     total_climbing_m, vo2max, train_effect, anaerobic_train_effect,
                     training_load, recovery_time, avg_spo2_pct, fds_sid, proto_type,
-                    report_version, report_time, tz_in_15min
+                    report_version, report_time, tz_in_15min, source_metrics
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          ?, ?, ?, ?)
+                          ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, workout_id) DO UPDATE SET
                     activity_type = excluded.activity_type,
                     end_at = excluded.end_at,
@@ -602,6 +606,7 @@ class Database:
                     report_version = excluded.report_version,
                     report_time = excluded.report_time,
                     tz_in_15min = excluded.tz_in_15min,
+                    source_metrics = excluded.source_metrics,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (
@@ -649,6 +654,7 @@ class Database:
                     workout.report_version,
                     workout.report_time,
                     workout.tz_in_15min,
+                    json.dumps(workout.source_metrics, sort_keys=True) if workout.source_metrics else None,
                 ),
             )
             conn.commit()
@@ -724,8 +730,8 @@ class Database:
                     id, provider, source_type, source_record_id, user_id, device_id,
                     timezone, collected_at, workout_id, offset_seconds, timestamp,
                     heart_rate_bpm, calories_kcal, distance_m, steps,
-                    cadence, pace_sec_per_km, speed_mps, altitude_m
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cadence, pace_sec_per_km, speed_mps, altitude_m, source_channels
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, workout_id, offset_seconds) DO UPDATE SET
                     timestamp = excluded.timestamp,
                     heart_rate_bpm = excluded.heart_rate_bpm,
@@ -736,6 +742,7 @@ class Database:
                     pace_sec_per_km = excluded.pace_sec_per_km,
                     speed_mps = excluded.speed_mps,
                     altitude_m = excluded.altitude_m,
+                    source_channels = excluded.source_channels,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 [
@@ -749,6 +756,7 @@ class Database:
                         record.pace_sec_per_km,
                         record.speed_mps,
                         record.altitude_m,
+                        json.dumps(record.source_channels, sort_keys=True) if record.source_channels else None,
                     )
                     for record in records
                 ],

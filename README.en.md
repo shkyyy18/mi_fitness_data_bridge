@@ -52,10 +52,12 @@ The default cloud region is `cn`; another region can be supplied during setup. A
 
 - **Daily activity**: steps, distance, active calories, active minutes, and related fields.
 - **Sleep**: sessions and sleep stages.
-- **Workouts**.
+- **Workouts**: activity summaries, per-second samples, and GPS tracks when available for the device and record format.
 - **Body measurements**: weight and body-composition fields available to the account/device.
 - **Heart-rate samples**, including resting heart rate when available.
 - **SpO2**, stress, and abnormal-heart-beat events when available.
+
+These datasets can be exported as JSON or CSV. See [health data coverage](docs/health-data-coverage.md) for the current field inventory and gaps.
 
 Daily-activity steps are aggregated by local minute. When a phone, band, or watch sends overlapping records for one minute, the bridge retains the larger single record instead of adding them, to avoid double-counting across devices. This is a best-effort compatibility rule for a non-public upstream format; totals can still differ from later server-side corrections shown in the app.
 

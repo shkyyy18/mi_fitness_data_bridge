@@ -8,12 +8,21 @@ from mi_fitness_mcp.models import (
     AbnormalHeartBeatEvent,
     BodyMeasurement,
     DailyActivity,
+    GpsPoint,
     HeartRateSample,
     SleepSession,
     SpO2Sample,
     StressSample,
     Workout,
 )
+
+
+class WorkoutSamplesUnavailableError(ValueError):
+    """Sport samples could not be decoded, but the GPS file was readable."""
+
+    def __init__(self, reason: str, gps_points: list[GpsPoint]):
+        super().__init__(reason)
+        self.gps_points = gps_points
 
 
 class DataAdapter(ABC):

@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mi_fitness_mcp.adapters.base import WorkoutSamplesUnavailableError
 from mi_fitness_mcp.adapters.fds import (
     FDS_HEADER_META_LEN,
     TYPE_CADENCE,
@@ -449,6 +450,7 @@ async def test_fetch_workout_detail_end_to_end():
     # 秒级样本：2 条，时间从报告级 time 的段起点开始。
     assert len(samples) == 2
     assert samples[0].heart_rate_bpm == 150
+    assert samples[0].source_channels[TYPE_HR] == 150
     assert samples[0].offset_seconds == 0
     assert samples[1].heart_rate_bpm == 151
     assert samples[1].offset_seconds == 1
@@ -476,6 +478,28 @@ async def test_fetch_cycling_workout_detail_keeps_heart_rate_and_gps():
     assert samples[0].heart_rate_bpm == 140
     assert samples[0].speed_mps is None
     assert samples[0].cadence is None
+
+
+@pytest.mark.asyncio
+async def test_sync_keeps_gps_when_sport_format_is_unsupported(tmp_path):
+    from mi_fitness_mcp.services.sync_service import SyncService
+
+    class UnsupportedSportAdapter(_DetailAdapter):
+        async def fetch_workout_detail(self, workout):
+            blob = _sport_blob(version=99, proto_type=23)
+            detail = _workout_row(proto_type=23, workout_id=workout["workout_id"])
+            samples, gps_points, _ = await _run_fetch_detail(detail, sport_blob=blob)
+            return samples, gps_points
+
+    db = Database(tmp_path / "mi_fitness.db")
+    _seed_workout(db, USER, "wo-1")
+    adapter = UnsupportedSportAdapter(USER, {})
+    result = await SyncService(adapter, db).sync_data_type("workout_detail", "2026-09-25", "2026-09-25")
+
+    assert result["status"] == "partial"
+    assert result["added"] == 1
+    assert db.workout_detail_counts(USER, "wo-1") == (0, 1)
+    assert result["bad_records"][0]["error_type"] == WorkoutSamplesUnavailableError.__name__
 
 
 @pytest.mark.asyncio
@@ -532,6 +556,7 @@ def test_sport_record_proto22_step_config_roundtrip():
         (4, b"\xcc\xcc\xcc", 7),
         (5, b"\xcc\xcc\xcc", 11),
         (6, b"\xcc\xcc\xcc", 11),
+        (7, b"\xcc\xcc\xcc\x00", 11),
     ],
 )
 def test_sport_record_proto23_uses_cycling_layout(version, validity, summary_bytes):
@@ -542,7 +567,7 @@ def test_sport_record_proto23_uses_cycling_layout(version, validity, summary_byt
     for heart_rate, cadence in ((140, 85), (142, 89)):
         blob += bytes((0x21, heart_rate))
         record = {TYPE_CALORIES: 2, TYPE_HR: heart_rate, TYPE_INTEGER_KM: 1}
-        if version == 6:
+        if version >= 6:
             blob += struct.pack("<IH", 32, 0x8001)
             record[TYPE_HEIGHT_VALUE] = 32
         else:
@@ -554,6 +579,18 @@ def test_sport_record_proto23_uses_cycling_layout(version, validity, summary_byt
         expected.append(record)
 
     assert parse_sport_record(blob, 23) == [(start, expected)]
+
+
+def test_elliptical_v3_reads_heart_rate_and_cadence():
+    start = 1790000000
+    blob = struct.pack("<IBBB", start, 32, 3, 11) + b"\x00\xcc\xc0"
+    blob += struct.pack("<II", 2, start) + b"\x00"
+    blob += bytes((0x21, 118, 55, 0x32, 121, 57))
+
+    assert parse_sport_record(blob, 11) == [(start, [
+        {TYPE_CALORIES: 2, TYPE_HR: 118, TYPE_CADENCE: 55},
+        {TYPE_CALORIES: 3, TYPE_HR: 121, TYPE_CADENCE: 57},
+    ])]
 
 
 def test_sport_record_proto22_v9_data_valid_length():

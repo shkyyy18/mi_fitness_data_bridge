@@ -284,7 +284,7 @@ OUTDOOR_NO_STEP_CONFIG = _RecordConfig(
         OneDimenType(58, 2, 4),
     ),
     pause_init_types=(OneDimenType(0, 4, 1),),
-    data_valid_len={1: 2, 2: 2, 3: 3, 4: 3, 5: 3, 6: 3},
+    data_valid_len={1: 2, 2: 2, 3: 3, 4: 3, 5: 3, 6: 3, 7: 4},
     four_dimen_types=[
         FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
         FourDimenType(TYPE_HR, 1, 1),
@@ -309,7 +309,7 @@ INDOOR_RUN_CONFIG = _RecordConfig(
         OneDimenType(78, 4, 8),
         OneDimenType(55, 2, 7),
     ),
-    data_valid_len={1: 2, 2: 2, 6: 4},
+    data_valid_len={1: 2, 2: 2, 3: 2, 4: 2, 5: 3, 6: 4, 7: 5, 8: 5, 9: 6, 10: 6},
     four_dimen_types=[
         FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
         FourDimenType(TYPE_HR, 1, 1),
@@ -346,8 +346,24 @@ FREE_TRAINING_CONFIG = _RecordConfig(
     ],
 )
 
+ELLIPTICAL_CONFIG = _RecordConfig(
+    proto_types=frozenset({11}),
+    it_summary_types=(OneDimenType(41, 1, 2),),
+    data_valid_len={1: 1, 2: 1, 3: 2},
+    four_dimen_types=[
+        FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
+        FourDimenType(TYPE_HR, 1, 1),
+        FourDimenType(TYPE_CADENCE, 1, 3),
+    ],
+)
+
 _RECORD_CONFIGS = (
-    OUTDOOR_CONFIG, STEP_CONFIG, OUTDOOR_NO_STEP_CONFIG, INDOOR_RUN_CONFIG, FREE_TRAINING_CONFIG
+    OUTDOOR_CONFIG,
+    STEP_CONFIG,
+    OUTDOOR_NO_STEP_CONFIG,
+    INDOOR_RUN_CONFIG,
+    FREE_TRAINING_CONFIG,
+    ELLIPTICAL_CONFIG,
 )
 SUPPORTED_RECORD_PROTO_TYPES = frozenset().union(*(c.proto_types for c in _RECORD_CONFIGS))
 

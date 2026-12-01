@@ -207,6 +207,7 @@ async def cmd_sync_async(args):
                         data_type=data_type,
                         start_date=args.start_date,
                         end_date=args.end_date,
+                        force_full=getattr(args, "force_full", False),
                     ),
                     timeout=config.sync_type_timeout_seconds,
                 )
@@ -302,6 +303,7 @@ def main():
     )
     sync_parser.add_argument("--start-date", help="开始日期（YYYY-MM-DD）")
     sync_parser.add_argument("--end-date", help="结束日期（YYYY-MM-DD）")
+    sync_parser.add_argument("--force-full", action="store_true", help="重新同步已缓存的记录")
     sync_parser.add_argument("--db", help=db_help)
 
     export_parser = subparsers.add_parser("export", help="Export normalized local data")

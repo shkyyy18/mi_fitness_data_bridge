@@ -71,6 +71,23 @@ Supported dataset names and their date columns:
 | `stress` | `stress_samples` | `timestamp` |
 | `abnormal_heart_beat` | `abnormal_heart_beat_events` | `start_at` |
 
+## Workout source fields
+
+`workouts.source_metrics` contains additional numeric Xiaomi sport-report fields whose
+names are preserved, including heart-rate zone durations and thresholds, training levels,
+vitality and reported maximum speed. Values keep their upstream scale. A zero can be a
+device default, so consumers should use it alongside coverage and device information.
+
+`workout_detail.source_channels` contains the values decoded from the sport detail
+file, keyed by Xiaomi channel ID. This includes channels without a normalized
+column, such as cycling cadence (50) and running power (57). JSON exports use objects.
+CSV exports use JSON text in the relevant cell. Re-sync `workouts` and
+`workout_detail` with `sync --type <dataset> --force-full --start-date YYYY-MM-DD
+--end-date YYYY-MM-DD` to backfill an existing cache. A refresh updates matching
+records in place.
+
+See [Health data coverage](health-data-coverage.md) for current sources and gaps.
+
 ## Body-composition units and older caches
 
 `body_measurements.muscle_mass_kg` is in kilograms. The cloud adapter converts

@@ -9,11 +9,13 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 import sqlite3
 from datetime import datetime
 
 from mi_fitness_mcp.adapters.mi_fitness_cloud import MiFitnessCloudAdapter
+from mi_fitness_mcp.export import export_database
 from mi_fitness_mcp.models import Workout
 from mi_fitness_mcp.storage import Database
 
@@ -153,6 +155,31 @@ def test_iter_workouts_reads_training_load_and_recovery_time_aliases():
     workout, = _collect_workouts(_connected_adapter([_sport_record(payload)]))
     assert workout.training_load == 0
     assert workout.recovery_time == 0
+
+
+def test_workout_source_metrics_survive_database_and_both_exports(tmp_path):
+    payload = {
+        **_FULL_PAYLOAD,
+        "hrm_aerobic_duration": 140,
+        "vitality": 0,
+        "max_speed": 5.5,
+        "training_pressure": "unexpected text",
+        "passToken": "synthetic-credential",
+    }
+    workout, = _collect_workouts(_connected_adapter([_sport_record(payload)]))
+    db = Database(tmp_path / "workouts.db")
+    db.insert_workout(workout)
+    expected = {"hrm_aerobic_duration": 140, "max_speed": 5.5, "vitality": 0}
+
+    output = tmp_path / "export.json"
+    export_database(db.db_path, output, dataset="workouts")
+    row, = json.loads(output.read_text(encoding="utf-8"))["records"]["workouts"]
+    assert row["source_metrics"] == expected
+
+    csv_path, = export_database(db.db_path, tmp_path / "csv", dataset="workouts", output_format="csv")
+    with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+        exported, = csv.DictReader(handle)
+    assert json.loads(exported["source_metrics"]) == expected
 
 
 _OLD_WORKOUTS_SCHEMA = """

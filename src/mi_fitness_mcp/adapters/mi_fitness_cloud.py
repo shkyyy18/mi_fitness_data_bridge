@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from mi_fitness_mcp.adapters.base import DataAdapter
+from mi_fitness_mcp.adapters.base import DataAdapter, WorkoutSamplesUnavailableError
 from mi_fitness_mcp.adapters.fds import (
     FDS_FILE_TYPE_GPS_TRACK,
     FDS_FILE_TYPE_SPORT_RECORD,
@@ -51,6 +51,17 @@ from mi_fitness_mcp.models import (
 )
 
 LOGIN_PREFIX = b"&&&START&&&"
+# Export only identified health metrics from sport reports. Unmapped units and
+# enumerations retain Xiaomi's field names and values.
+WORKOUT_SOURCE_METRICS = frozenset({
+    "aerobic_train_effect_level", "anaerobic_train_effect_level", "hrm_aerobic_duration",
+    "hrm_anaerobic_duration", "hrm_extreme_duration", "hrm_fat_burning_duration",
+    "hrm_warm_up_duration", "lower_limit_heartrate_zone_one", "lower_limit_heartrate_zone_two",
+    "lower_limit_heartrate_zone_three", "lower_limit_heartrate_zone_four",
+    "lower_limit_heartrate_zone_five", "max_speed", "peek_training_effect",
+    "peek_training_effect_rating", "training_experience", "training_pressure",
+    "training_status", "vitality",
+})
 # Routing candidates, NOT verified compatibility for the optional sleep report API.
 KNOWN_REGIONS = ["ru", "cn", "de", "i2", "sg", "us"]
 # 2000-01-01T00:00:00Z。time 字段缺失时旧代码 int(item.get("time", 0)) 会把
@@ -920,6 +931,8 @@ class MiFitnessCloudAdapter(DataAdapter):
                                 SleepStage(
                                     stage=self._sleep_stage_name(segment.get("state")),
                                     minutes=minutes,
+                                    start_at=self._timestamp_to_datetime(seg_start, zone_offset),
+                                    end_at=self._timestamp_to_datetime(seg_end, zone_offset),
                                 )
                             )
                     except Exception:
@@ -1086,6 +1099,11 @@ class MiFitnessCloudAdapter(DataAdapter):
                     tz_in_15min=self._strict_int(
                         payload.get("timezone") or payload.get("time_zone")
                     ),
+                    source_metrics={
+                        key: value for key in WORKOUT_SOURCE_METRICS
+                        if (value := payload.get(key)) is not None
+                        and (type(value) is int or (type(value) is float and math.isfinite(value)))
+                    } or None,
                 )
             except Exception as exc:
                 skipped += 1
@@ -1155,6 +1173,7 @@ class MiFitnessCloudAdapter(DataAdapter):
         }
         samples: list[WorkoutSample] = []
         gps_points: list[GpsPoint] = []
+        sport_error: FdsParseError | None = None
         for file_type in (FDS_FILE_TYPE_SPORT_RECORD, FDS_FILE_TYPE_GPS_TRACK):
             entry = result.get(fds_server_key(suffixes[file_type], int(report_time)))
             if not isinstance(entry, dict) or not entry.get("url") or not entry.get("obj_key"):
@@ -1178,6 +1197,7 @@ class MiFitnessCloudAdapter(DataAdapter):
                                     offset_seconds=epoch - int(start_at.timestamp()),
                                     timestamp=self._timestamp_to_datetime(epoch),
                                     heart_rate_bpm=record.get(TYPE_HR) or None,
+                                    source_channels=record,
                                     calories_kcal=(
                                         float(record[TYPE_CALORIES])
                                         if TYPE_CALORIES in record
@@ -1231,8 +1251,13 @@ class MiFitnessCloudAdapter(DataAdapter):
                         )
             except FdsParseError as exc:
                 logger.warning("FDS parse failed for %s: %s", workout_id, exc)
-                # Retry this workout as a whole if either file could not be parsed.
-                raise
+                if file_type == FDS_FILE_TYPE_GPS_TRACK:
+                    raise
+                sport_error = exc
+        if sport_error is not None:
+            if not gps_points:
+                raise sport_error
+            raise WorkoutSamplesUnavailableError(str(sport_error), gps_points) from sport_error
         return samples, gps_points
 
     def _health_base_url(self) -> str:

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any
 
-from mi_fitness_mcp.adapters.base import DataAdapter
+from mi_fitness_mcp.adapters.base import DataAdapter, WorkoutSamplesUnavailableError
 from mi_fitness_mcp.storage import Database
 
 logger = logging.getLogger(__name__)
@@ -244,6 +244,10 @@ class SyncService:
                 raise RuntimeError("Adapter does not support workout detail download") from None
             except Exception as exc:
                 skipped += 1
+                if isinstance(exc, WorkoutSamplesUnavailableError):
+                    gps_added, gps_updated = self.db.insert_workout_gps_points(exc.gps_points)
+                    added += gps_added
+                    updated += gps_updated
                 if len(bad_records) < self._MAX_BAD_RECORDS:
                     bad_records.append(
                         {
