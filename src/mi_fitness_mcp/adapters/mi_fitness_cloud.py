@@ -1014,6 +1014,13 @@ class MiFitnessCloudAdapter(DataAdapter):
                     f"{item.get('sid', self.user_id)}_{item.get('key', 'workout')}"
                     f"_{item.get('time') or start_ts}"
                 )
+                # Sport reports also use these shorter spellings for the same metrics.
+                training_load = payload.get("training_load")
+                if training_load is None:
+                    training_load = payload.get("train_load")
+                recovery_time = payload.get("recovery_time")
+                if recovery_time is None:
+                    recovery_time = payload.get("recover_time")
                 workout = Workout(
                     id=f"mi_fitness_workout_{workout_id}",
                     provider="mi_fitness",
@@ -1065,8 +1072,8 @@ class MiFitnessCloudAdapter(DataAdapter):
                     anaerobic_train_effect=self._strict_float(
                         payload.get("anaerobic_train_effect")
                     ),
-                    training_load=self._strict_int(payload.get("training_load")),
-                    recovery_time=self._strict_int(payload.get("recovery_time")),
+                    training_load=self._strict_int(training_load),
+                    recovery_time=self._strict_int(recovery_time),
                     avg_spo2_pct=self._strict_int(payload.get("avg_spo2")),
                     fds_sid=str(item["sid"]) if item.get("sid") is not None else None,
                     # FDS 数据 ID 必须用 proto_type（非 sport_type）与报告级 time；
@@ -1105,9 +1112,7 @@ class MiFitnessCloudAdapter(DataAdapter):
         if not (fds_sid and workout_id and proto_type is not None and report_time):
             return [], []
         if proto_type not in SUPPORTED_RECORD_PROTO_TYPES:
-            logger.info(
-                "Workout detail unsupported proto_type=%s for %s", proto_type, workout_id
-            )
+            logger.warning("Workout detail format is unsupported (proto_type=%s)", proto_type)
             return [], []
         if not workout.get("report_version"):
             # 上游行为：version<=0 的记录没有明细 blob，不发起请求。
@@ -1154,13 +1159,14 @@ class MiFitnessCloudAdapter(DataAdapter):
             entry = result.get(fds_server_key(suffixes[file_type], int(report_time)))
             if not isinstance(entry, dict) or not entry.get("url") or not entry.get("obj_key"):
                 # 上游行为：obj_key 缺失即静默放弃该文件类型（如该运动无 GPS）。
-                logger.info("No FDS entry for %s file_type=%s", workout_id, file_type)
+                if file_type == FDS_FILE_TYPE_SPORT_RECORD:
+                    logger.warning("Mi Fitness cloud did not return a sport detail file (proto_type=%s)", proto_type)
                 continue
             try:
                 decrypted = await self._download_fds_blob(entry["url"], entry["obj_key"])
                 if file_type == FDS_FILE_TYPE_SPORT_RECORD:
                     for segment_start, records in parse_sport_record(
-                        decrypted, int(proto_type)
+                        decrypted, int(proto_type), require_supported_version=True
                     ):
                         for index, record in enumerate(records):
                             epoch = segment_start + index
@@ -1171,7 +1177,7 @@ class MiFitnessCloudAdapter(DataAdapter):
                                     workout_id=str(workout_id),
                                     offset_seconds=epoch - int(start_at.timestamp()),
                                     timestamp=self._timestamp_to_datetime(epoch),
-                                    heart_rate_bpm=record.get(TYPE_HR),
+                                    heart_rate_bpm=record.get(TYPE_HR) or None,
                                     calories_kcal=(
                                         float(record[TYPE_CALORIES])
                                         if TYPE_CALORIES in record
@@ -1189,9 +1195,9 @@ class MiFitnessCloudAdapter(DataAdapter):
                                         if TYPE_PACE in record
                                         else None
                                     ),
+                                    # The scale of the cycling speed channel is unverified.
                                     speed_mps=(
                                         float(record[TYPE_SPEED])
-                                        # The outdoor cycling record's speed scale is unverified.
                                         if TYPE_SPEED in record and proto_type != 23
                                         else None
                                     ),
@@ -1202,6 +1208,8 @@ class MiFitnessCloudAdapter(DataAdapter):
                                     ),
                                 )
                             )
+                    if not any(sample.heart_rate_bpm for sample in samples):
+                        logger.warning("Sport detail file has no heart-rate samples (proto_type=%s)", proto_type)
                 else:
                     for point in parse_gps_record(decrypted):
                         offset = point.timestamp - int(start_at.timestamp())
@@ -1223,8 +1231,7 @@ class MiFitnessCloudAdapter(DataAdapter):
                         )
             except FdsParseError as exc:
                 logger.warning("FDS parse failed for %s: %s", workout_id, exc)
-                # Do not return a half-parsed workout: caching one file would
-                # make default sync skip the other failed file permanently.
+                # Retry this workout as a whole if either file could not be parsed.
                 raise
         return samples, gps_points
 

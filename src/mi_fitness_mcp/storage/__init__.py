@@ -696,6 +696,17 @@ class Database:
             ).fetchone()[0]
         return samples, gps
 
+    def has_workout_detail_heart_rate(self, user_id: str, workout_id: str) -> bool:
+        with self._get_connection() as conn:
+            return conn.execute(
+                """
+                SELECT 1 FROM workout_detail_samples
+                WHERE user_id = ? AND workout_id = ? AND heart_rate_bpm > 0
+                LIMIT 1
+                """,
+                (user_id, workout_id),
+            ).fetchone() is not None
+
     def insert_workout_detail_samples(self, records: list[WorkoutSample]) -> tuple[int, int]:
         """Batch-upsert per-second samples of one workout. Returns (added, updated)."""
         if not records:

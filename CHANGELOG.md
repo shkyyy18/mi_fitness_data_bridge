@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Decode outdoor cycling (`proto_type` 23, tested record versions 1–5) with its own validity header, summary and sample layout, following kevinkwee/Mi-Fitness-Sync (MIT). Synthetic regressions cover the sample-count error tracked in Issue #24. Version 6 still has a validity-table mismatch, as does outdoor step (`proto_type` 22) version 9.
+- Decode outdoor step v9 and outdoor cycling formats with their own channel layouts. Retry workout heart-rate detail when the cache contains only GPS or samples without heart rate. Distinguish missing sport detail files, parse failures, and files without heart-rate samples.
+
+- Import workout training load and recovery time when Mi Fitness returns `train_load` and `recover_time`. Existing fields keep their precedence, and recovery time retains the upstream unit.
 
 - Use ASCII status markers in setup, doctor and sync so strict GBK terminals can display diagnostics without an emoji encoding exception. Synthetic GBK-stream regression checks cover successful, failed and partial operations; this does not establish a fix for upstream login failures.
 

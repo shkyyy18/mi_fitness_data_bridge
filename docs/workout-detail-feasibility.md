@@ -76,16 +76,15 @@ genDataTypeByte = (1 << 7) | (proto_type << 2) | fileType   # 即 128 + proto_ty
 ## 5. 建议实施路径
 
 - **Phase 1（低成本，先做）**：✅ 已完成（2026-09-27）。扩展 `iter_workouts` 解析与 `workouts` 表，步频/海拔/VO2max/训练效果等 summary 字段与 FDS 元数据（`fds_sid/proto_type/report_version/report_time/tz_in_15min`）已入库；老库经增量迁移自动补列，需重新同步 workouts 才会回填数据。零新端点、零新依赖。
-- **Phase 2（核心）**：✅ 已完成并经真实账号验证（2026-09-27）。新增 `adapters/fds.py`（suffix 构造 + `gen_download_url` + AES-CBC 解密 + 秒级样本/GPS 二进制解析），`workout_detail_samples` / `workout_gps_points` 新表落库。`workout_detail` 已纳入默认全量同步（排在 workouts 之后，已有明细的运动自动跳过），也可显式 `sync --type workout_detail` 或 MCP `sync_data data_types=["workout_detail"]` 单独拉取，`force_full_sync` 重拉。导出数据集新增 `workout_detail` / `workout_gps`，`get_data_coverage` 可查询覆盖。实测发现本机（Redmi Watch 类设备）户外跑步上报 **proto_type=22（户外计步类）** 而非 1，解析器按配置驱动实现，初期覆盖 proto_type 1/2/4/5/15（户外共用配置）和 22（户外计步类），可读取设备上报的秒级步频和配速。
+- **Phase 2（核心）**：✅ 已完成并经真实账号验证（2026-09-27）。新增 `adapters/fds.py`（suffix 构造 + `gen_download_url` + AES-CBC 解密 + 秒级样本/GPS 二进制解析），`workout_detail_samples` / `workout_gps_points` 新表落库。`workout_detail` 已纳入默认全量同步（排在 workouts 之后，已有运动心率的记录自动跳过），也可显式 `sync --type workout_detail` 或 MCP `sync_data data_types=["workout_detail"]` 单独拉取，`force_full_sync` 重拉。导出数据集新增 `workout_detail` / `workout_gps`，`get_data_coverage` 可查询覆盖。实测发现本机（Redmi Watch 类设备）户外跑步上报 **proto_type=22（户外计步类）** 而非 1，解析器按配置驱动实现，当前覆盖 proto_type 1/2/4/5/15（户外共用配置）、22（户外计步）及 23（户外无计步）。22 的 v9 和 23 的 v6 使用扩展距离通道，取代两个旧的一字节通道。骑行速度单位未经验证。
   - Extended (2026-10): proto_type 3 (indoor running / treadmill; record versions 1, 2 and 6) and proto_type 8/12/16 (free training / strength; record versions 3–5) are parsed as well. Version 6 of the indoor-running table was verified against a real treadmill blob (header plus 3966 × 12-byte records, no remainder); other versions stay skipped.
-  - Issue #24: outdoor cycling (`proto_type=23`) has a separate record layout. Versions 1–5 are covered by synthetic tests. Cycling version 6 and outdoor step (`proto_type=22`) version 9 remain unresolved because the reference channel counts exceed the recorded validity lengths.
 - **Phase 3（可选）**：TCX/GPX 导出（对齐现有手动 TCX 工作流），MCP 暴露 `workout_track` 等查询工具（限点设计）。
 
 每阶段独立可交付，Phase 1 完成即解决"汇总缺字段"问题；Phase 2 完成后秒级 GPS/心率/步频可自动化，替代手动 TCX 导出。
 
 ## 5.1 已知限制（接受的权衡）
 
-- **缺明细的运动每次同步重试**：自回填语义本就是"缺就拉"，网络/解析失败的运动下次同步会再试一次（单次代价 1 个元数据 POST）。不做负缓存，换取零额外状态。
+- **缺运动心率的记录每次同步重试**：已有 GPS 或没有心率的明细样本仍会重新请求（每条记录至少一个明细元数据请求）。同步日志区分未返回运动明细文件、不支持的格式、解析失败和文件没有心率样本。已有运动心率的记录可用 MCP `force_full_sync` 显式刷新。
 - **首次回填顺序执行**：逐运动串行下载，受 `sync_type_timeout_seconds`（默认 180s）约束；数百场运动的历史库需要分日期范围多次同步或调大超时。当前个人规模（个位数运动）无影响。
 
 ## 6. 备选路径

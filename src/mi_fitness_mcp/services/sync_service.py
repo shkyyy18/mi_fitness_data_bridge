@@ -217,8 +217,8 @@ class SyncService:
         """按 workouts 缓存逐次拉取 FDS 明细（秒级样本 + GPS 轨迹）。
 
         与 _SYNC_TARGETS 不同：数据源不是日期范围拉取，而是本地 workouts 表
-        中已带 FDS 元数据的记录，逐次下载、幂等 upsert。默认跳过已入库明细
-        的运动（默认全量同步才会纳入本类型，增量代价≈0）；force_full 重拉。
+        中已带 FDS 元数据的记录，逐次下载、幂等 upsert。默认跳过已有运动
+        心率的记录；只有 GPS 或无心率的样本仍可补拉。force_full 重拉。
         """
         user_id = getattr(self.adapter, "get_user_id", lambda: None)() or "unknown"
         workouts = self.db.query_workouts(user_id, start_date, end_date)
@@ -233,12 +233,10 @@ class SyncService:
             if not (workout.get("fds_sid") and workout.get("report_time")):
                 skipped += 1  # FDS 元数据缺失的旧记录
                 continue
-            if not force_full:
-                sample_count, gps_count = self.db.workout_detail_counts(user_id, str(workout_id))
-                if sample_count or gps_count:
-                    logger.debug("Workout detail for %s already cached, skipping", workout_id)
-                    skipped += 1
-                    continue
+            if not force_full and self.db.has_workout_detail_heart_rate(user_id, str(workout_id)):
+                logger.debug("Workout heart rate for %s already cached, skipping", workout_id)
+                skipped += 1
+                continue
             attempted += 1
             try:
                 samples, gps_points = await self.adapter.fetch_workout_detail(workout)

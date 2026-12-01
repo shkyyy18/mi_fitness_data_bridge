@@ -141,6 +141,20 @@ def test_iter_workouts_omits_absent_optional_fields():
     assert workout.report_time is None
 
 
+def test_iter_workouts_reads_training_load_and_recovery_time_aliases():
+    payload = {**_FULL_PAYLOAD, "train_load": 185, "recover_time": 42}
+    del payload["training_load"]
+    payload["recovery_time"] = None
+    workout, = _collect_workouts(_connected_adapter([_sport_record(payload)]))
+    assert workout.training_load == 185
+    assert workout.recovery_time == 42
+
+    payload.update(training_load=0, recovery_time=0)
+    workout, = _collect_workouts(_connected_adapter([_sport_record(payload)]))
+    assert workout.training_load == 0
+    assert workout.recovery_time == 0
+
+
 _OLD_WORKOUTS_SCHEMA = """
 CREATE TABLE workouts (
     id TEXT PRIMARY KEY,
