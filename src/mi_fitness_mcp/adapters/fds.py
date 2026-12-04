@@ -426,7 +426,15 @@ def _parse_record_body(
         if record_count and (
             not record_bytes or record_count > (len(buf) - offset) // record_bytes
         ):
-            raise FdsParseError("FDS sample count exceeds available record bytes")
+            heart_rate = valid_map.get(TYPE_HR)
+            heart_rate_marked = bool(heart_rate and heart_rate.exist and heart_rate.high)
+            raise FdsParseError(
+                "FDS sample count exceeds available record bytes. FDS layout "
+                f"proto={header.sport_type} version={version} validity_bytes={len(header.data_valid)} "
+                f"segment={len(segments) + 1} body_bytes={len(buf)} sample_offset={offset} "
+                f"samples={record_count} bytes_per_sample={record_bytes} "
+                f"remaining_bytes={len(buf) - offset} heart_rate_marked={heart_rate_marked}"
+            )
         records: list[dict[int, int]] = []
         for _ in range(record_count):
             record: dict[int, int] = {}

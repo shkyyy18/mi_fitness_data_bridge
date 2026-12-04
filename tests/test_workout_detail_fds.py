@@ -593,6 +593,23 @@ def test_elliptical_v3_reads_heart_rate_and_cadence():
     ])]
 
 
+def test_cycling_v7_length_error_exposes_layout_without_sample_values():
+    start = 1790000000
+    header = struct.pack("<IBBB", start, 32, 7, 23) + b"\x00\xcc\xcc\xcc\x00"
+    segment = bytes(4) + struct.pack("<II", 2, start) + bytes(11)
+    sample = struct.pack("<BBIHHB", 0x21, 142, 32, 0x8001, 350, 85)
+
+    with pytest.raises(FdsParseError, match="FDS sample count exceeds available record bytes") as error:
+        parse_sport_record(header + segment + sample, 23)
+
+    diagnostic = str(error.value)
+    assert "FDS layout proto=23 version=7 validity_bytes=4" in diagnostic
+    assert "segment=1 body_bytes=34 sample_offset=23" in diagnostic
+    assert "samples=2 bytes_per_sample=11 remaining_bytes=11 heart_rate_marked=True" in diagnostic
+    assert str(start) not in diagnostic
+    assert "142" not in diagnostic
+
+
 def test_sport_record_proto22_v9_data_valid_length():
     start = 1790000000
     blob = struct.pack("<IBBB", start, 32, 9, 22) + b"\x00" + b"\xcc" * 6 + b"\xc0"
