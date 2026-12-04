@@ -38,6 +38,8 @@ class SleepStage(BaseModel):
 
     stage: Literal["deep", "light", "rem", "awake"] = Field(description="Sleep stage")
     minutes: int = Field(ge=0, description="Duration in minutes")
+    start_at: datetime | None = Field(None, description="Start of the reported sleep stage")
+    end_at: datetime | None = Field(None, description="End of the reported sleep stage")
 
 
 class SleepSession(BaseEntity):
@@ -116,6 +118,9 @@ class Workout(BaseEntity):
     tz_in_15min: int | None = Field(
         None, description="Report timezone offset in 15-minute increments"
     )
+    source_metrics: dict[str, int | float] | None = Field(
+        None, description="Additional Mi Fitness workout metrics under their source field names"
+    )
 
 
 class WorkoutSample(BaseEntity):
@@ -135,6 +140,9 @@ class WorkoutSample(BaseEntity):
     pace_sec_per_km: float | None = Field(None, ge=0, description="Pace in s/km, when reported")
     speed_mps: float | None = Field(None, ge=0, description="Speed in m/s, when reported")
     altitude_m: float | None = Field(None, description="Altitude in meters, when reported")
+    source_channels: dict[int, int] | None = Field(
+        None, description="Decoded Mi Fitness channels keyed by upstream channel ID"
+    )
 
 
 class GpsPoint(BaseEntity):

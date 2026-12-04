@@ -17,15 +17,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mi_fitness_mcp.adapters.base import WorkoutSamplesUnavailableError
 from mi_fitness_mcp.adapters.fds import (
     FDS_HEADER_META_LEN,
     TYPE_CADENCE,
     TYPE_CALORIES,
+    TYPE_CYCLE_CADENCE,
     TYPE_DISTANCE,
     TYPE_HEIGHT_VALUE,
     TYPE_HR,
     TYPE_INTEGER_KM,
     TYPE_PACE,
+    TYPE_SPEED,
     FdsParseError,
     build_fds_suffix,
     decrypt_fds_blob,
@@ -286,6 +289,21 @@ async def test_sync_workout_detail_branch(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_sync_retries_heart_rate_when_only_gps_was_cached(tmp_path):
+    from mi_fitness_mcp.services.sync_service import SyncService
+
+    db = Database(tmp_path / "mi_fitness.db")
+    _seed_workout(db, "u-1", "wo-1")
+    db.insert_workout_gps_points([_gps_point("wo-1", 0)])
+    adapter = _DetailAdapter("u-1", {"wo-1": ([_sample("wo-1", 0)], [])})
+
+    result = await SyncService(adapter, db).sync_data_type("workout_detail", "2026-09-25", "2026-09-25")
+
+    assert result["added"] == 1
+    assert db.workout_detail_counts("u-1", "wo-1") == (1, 1)
+
+
+@pytest.mark.asyncio
 async def test_sync_workout_detail_skips_rows_without_fds_metadata(tmp_path):
     from mi_fitness_mcp.services.sync_service import SyncService
 
@@ -355,7 +373,7 @@ def _workout_row(**overrides):
     return values
 
 
-async def _run_fetch_detail(workout):
+async def _run_fetch_detail(workout, *, sport_blob=None):
     from urllib.parse import parse_qs
 
     import httpx
@@ -369,6 +387,8 @@ async def _run_fetch_detail(workout):
     adapter._connected = True
     adapter.request_retries = 1
     observed: dict = {}
+    if sport_blob is None:
+        sport_blob = _sport_blob()
 
     def fds_reply(request):
         form = parse_qs(request.content.decode("utf-8"))
@@ -391,7 +411,7 @@ async def _run_fetch_detail(workout):
             suffix = item["suffix"]
             file_byte = base64.urlsafe_b64decode(suffix.split("_")[0] + "==")[5]
             file_type = file_byte & 0x03
-            blob = _sport_blob() if file_type == 0 else _gps_blob()
+            blob = sport_blob if file_type == 0 else _gps_blob()
             result[f"{suffix}_{item['timestamp']}"] = {
                 "url": BASE + CDN_PATH,
                 "obj_key": _b64url(key),
@@ -430,6 +450,7 @@ async def test_fetch_workout_detail_end_to_end():
     # 秒级样本：2 条，时间从报告级 time 的段起点开始。
     assert len(samples) == 2
     assert samples[0].heart_rate_bpm == 150
+    assert samples[0].source_channels[TYPE_HR] == 150
     assert samples[0].offset_seconds == 0
     assert samples[1].heart_rate_bpm == 151
     assert samples[1].offset_seconds == 1
@@ -441,6 +462,44 @@ async def test_fetch_workout_detail_end_to_end():
     assert gps_points[0].longitude == pytest.approx(121.4737, abs=1e-4)
     assert gps_points[0].latitude == pytest.approx(31.2304, abs=1e-4)
     assert gps_points[0].offset_seconds == 2
+
+
+@pytest.mark.asyncio
+async def test_fetch_cycling_workout_detail_keeps_heart_rate_and_gps():
+    workout = _workout_row(proto_type=23, report_version=5)
+    start = workout["report_time"]
+    blob = struct.pack("<IBBB", start, 32, 5, 23) + b"\x00\xcc\xcc\xcc"
+    blob += bytes(4) + struct.pack("<II", 1, start) + bytes(11)
+    blob += struct.pack("<BBBBHB", 0x21, 140, 0x81, 30, 350, 85)
+
+    samples, gps_points, _ = await _run_fetch_detail(workout, sport_blob=blob)
+
+    assert len(samples) == len(gps_points) == 1
+    assert samples[0].heart_rate_bpm == 140
+    assert samples[0].speed_mps is None
+    assert samples[0].cadence is None
+
+
+@pytest.mark.asyncio
+async def test_sync_keeps_gps_when_sport_format_is_unsupported(tmp_path):
+    from mi_fitness_mcp.services.sync_service import SyncService
+
+    class UnsupportedSportAdapter(_DetailAdapter):
+        async def fetch_workout_detail(self, workout):
+            blob = _sport_blob(version=99, proto_type=23)
+            detail = _workout_row(proto_type=23, workout_id=workout["workout_id"])
+            samples, gps_points, _ = await _run_fetch_detail(detail, sport_blob=blob)
+            return samples, gps_points
+
+    db = Database(tmp_path / "mi_fitness.db")
+    _seed_workout(db, USER, "wo-1")
+    adapter = UnsupportedSportAdapter(USER, {})
+    result = await SyncService(adapter, db).sync_data_type("workout_detail", "2026-09-25", "2026-09-25")
+
+    assert result["status"] == "partial"
+    assert result["added"] == 1
+    assert db.workout_detail_counts(USER, "wo-1") == (0, 1)
+    assert result["bad_records"][0]["error_type"] == WorkoutSamplesUnavailableError.__name__
 
 
 @pytest.mark.asyncio
@@ -488,17 +547,85 @@ def test_sport_record_proto22_step_config_roundtrip():
     assert TYPE_HEIGHT_VALUE not in samples[0]
 
 
-def test_sport_record_proto22_v9_data_valid_length():
-    """v9 引入海拔与 2B integer_km 通道；dataValid 长度 7 字节。
+@pytest.mark.parametrize(
+    ("version", "validity", "summary_bytes"),
+    [
+        (1, b"\xcc\xcc", 1),
+        (2, b"\xcc\xcc", 5),
+        (3, b"\xcc\xcc\xcc", 5),
+        (4, b"\xcc\xcc\xcc", 7),
+        (5, b"\xcc\xcc\xcc", 11),
+        (6, b"\xcc\xcc\xcc", 11),
+        (7, b"\xcc\xcc\xcc\x00", 11),
+    ],
+)
+def test_sport_record_proto23_uses_cycling_layout(version, validity, summary_bytes):
+    start = 1790000000
+    blob = struct.pack("<IBBB", start, 32, version, 23) + b"\x00" + validity
+    blob += bytes(4) + struct.pack("<II", 2, start) + bytes(summary_bytes)
+    expected = []
+    for heart_rate, cadence in ((140, 85), (142, 89)):
+        blob += bytes((0x21, heart_rate))
+        record = {TYPE_CALORIES: 2, TYPE_HR: heart_rate, TYPE_INTEGER_KM: 1}
+        if version >= 6:
+            blob += struct.pack("<IH", 32, 0x8001)
+            record[TYPE_HEIGHT_VALUE] = 32
+        else:
+            blob += bytes((0x81, 30))
+            record[TYPE_DISTANCE] = 30
+        if version >= 3:
+            blob += struct.pack("<HB", 350, cadence)
+            record.update({TYPE_SPEED: 350, TYPE_CYCLE_CADENCE: cadence})
+        expected.append(record)
 
-    通道表 15 个位置需要 8 字节 validity，上游表只给 7 —— 与参考实现
-    行为一致：当前会抛 FdsParseError 并由调用方记录后跳过。此测试固定
-    该行为，真实设备 v9 blob 如可用再调整表值。
-    """
-    version = 9
-    blob = struct.pack("<IBBB", 1789998701, 32, version, 22) + b"\x00" + bytes(7)
-    with pytest.raises(FdsParseError):
-        parse_sport_record(blob, 22)
+    assert parse_sport_record(blob, 23) == [(start, expected)]
+
+
+def test_elliptical_v3_reads_heart_rate_and_cadence():
+    start = 1790000000
+    blob = struct.pack("<IBBB", start, 32, 3, 11) + b"\x00\xcc\xc0"
+    blob += struct.pack("<II", 2, start) + b"\x00"
+    blob += bytes((0x21, 118, 55, 0x32, 121, 57))
+
+    assert parse_sport_record(blob, 11) == [(start, [
+        {TYPE_CALORIES: 2, TYPE_HR: 118, TYPE_CADENCE: 55},
+        {TYPE_CALORIES: 3, TYPE_HR: 121, TYPE_CADENCE: 57},
+    ])]
+
+
+def test_cycling_v7_length_error_exposes_layout_without_sample_values():
+    start = 1790000000
+    header = struct.pack("<IBBB", start, 32, 7, 23) + b"\x00\xcc\xcc\xcc\x00"
+    segment = bytes(4) + struct.pack("<II", 2, start) + bytes(11)
+    sample = struct.pack("<BBIHHB", 0x21, 142, 32, 0x8001, 350, 85)
+
+    with pytest.raises(FdsParseError, match="FDS sample count exceeds available record bytes") as error:
+        parse_sport_record(header + segment + sample, 23)
+
+    diagnostic = str(error.value)
+    assert "FDS layout proto=23 version=7 validity_bytes=4" in diagnostic
+    assert "segment=1 body_bytes=34 sample_offset=23" in diagnostic
+    assert "samples=2 bytes_per_sample=11 remaining_bytes=11 heart_rate_marked=True" in diagnostic
+    assert str(start) not in diagnostic
+    assert "142" not in diagnostic
+
+
+def test_sport_record_proto22_v9_data_valid_length():
+    start = 1790000000
+    blob = struct.pack("<IBBB", start, 32, 9, 22) + b"\x00" + b"\xcc" * 6 + b"\xc0"
+    blob += bytes(4) + struct.pack("<II", 2, start) + bytes(15)
+    for heart_rate in (105, 110):
+        blob += struct.pack("<BBIHBIBBHHHHH", 0x21, heart_rate, 32, 0x8001, 88, 0, 0, 115, 505, 0, 0, 0, 0)
+
+    (segment_start, samples), = parse_sport_record(blob, 22)
+    assert segment_start == start
+    assert [sample[TYPE_HR] for sample in samples] == [105, 110]
+    assert samples[0][TYPE_HEIGHT_VALUE] == 32
+    assert samples[0][TYPE_CADENCE] == 115
+    assert samples[0][TYPE_PACE] == 505
+    assert TYPE_DISTANCE not in samples[0]
+    with pytest.raises(FdsParseError, match="sample count"):
+        parse_sport_record(blob[:-1], 22)
 
 
 def test_detail_samples_table_migration_adds_proto22_columns(tmp_path):

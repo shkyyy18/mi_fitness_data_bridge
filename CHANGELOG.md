@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Retain additional Xiaomi sport-report metrics and decoded workout channels in the local cache and JSON/CSV exports. Add synthetic compatibility coverage for outdoor cycling v7, indoor running v9 and elliptical detail records.
+
+- Decode outdoor step v9 and outdoor cycling formats with their own channel layouts. Retry workout heart-rate detail when the cache contains only GPS or samples without heart rate. Distinguish missing sport detail files, parse failures, and files without heart-rate samples.
+
+- Import workout training load and recovery time when Mi Fitness returns `train_load` and `recover_time`. Existing fields keep their precedence, and recovery time retains the upstream unit.
+
 - Use ASCII status markers in setup, doctor and sync so strict GBK terminals can display diagnostics without an emoji encoding exception. Synthetic GBK-stream regression checks cover successful, failed and partial operations; this does not establish a fix for upstream login failures.
 
 - Correct body measurements: convert upstream muscle percentage to `muscle_mass_kg` using the same record's weight. Missing, zero-default or invalid percentages remain unavailable without discarding valid weight readings. Reject non-finite weights. Existing cached rows require an explicit date-range body-measurement re-sync after installing this fix; exporting alone does not repair them. Covered by synthetic conversion and repeated-upsert tests (Issue #20).

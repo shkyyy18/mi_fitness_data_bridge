@@ -142,6 +142,12 @@ class FourDimenType:
     support_version: int
     high_start_bit: int | None = None
     high_bit_count: int | None = None
+    max_support_version: int | None = None
+
+    def supports(self, version: int) -> bool:
+        return self.support_version <= version and (
+            self.max_support_version is None or version <= self.max_support_version
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +185,7 @@ def parse_four_dimen_valid(
     valid_map: dict[int, FourDimenValid] = {}
     nibble_index = 0
     for data_type in data_types:
-        if data_type.support_version > version:
-            valid_map[data_type.type_id] = FourDimenValid(False, False, False, False)
+        if not data_type.supports(version):
             continue
         byte_idx = nibble_index // 2
         if byte_idx >= len(data_valid):
@@ -216,6 +221,7 @@ TYPE_INTEGER_KM = 6
 TYPE_DISTANCE = 9
 TYPE_HEIGHT_VALUE = 87
 TYPE_CADENCE = 49
+TYPE_CYCLE_CADENCE = 50
 TYPE_SPEED = 51
 TYPE_RUNNING_POWER = 57
 
@@ -235,10 +241,10 @@ OUTDOOR_CONFIG = _RecordConfig(
     ],
 )
 
-# 户外计步类（proto 22，含 23 共用结构）：本机户外跑步上报为 22。
-# 通道表与 dataValid 长度来自上游 OutdoorStepRecordParser / OutdoorNoStepRecordParser。
+# Outdoor step (proto 22). Version 9 replaces the two legacy one-byte distance
+# fields with a packed two-byte channel. The last validity nibble is unused.
 STEP_CONFIG = _RecordConfig(
-    proto_types=frozenset({22, 23}),
+    proto_types=frozenset({22}),
     it_summary_types=(
         OneDimenType(41, 1, 1),
         OneDimenType(43, 4, 3),
@@ -253,8 +259,8 @@ STEP_CONFIG = _RecordConfig(
         FourDimenType(TYPE_HR, 1, 1),
         FourDimenType(TYPE_HEIGHT_VALUE, 4, 9),
         FourDimenType(TYPE_INTEGER_KM, 2, 9, high_start_bit=15, high_bit_count=1),
-        FourDimenType(TYPE_INTEGER_KM, 1, 1, high_start_bit=7, high_bit_count=1),
-        FourDimenType(TYPE_DISTANCE, 1, 1),
+        FourDimenType(TYPE_INTEGER_KM, 1, 1, high_start_bit=7, high_bit_count=1, max_support_version=8),
+        FourDimenType(TYPE_DISTANCE, 1, 1, max_support_version=8),
         FourDimenType(40, 1, 2),  # 步幅
         FourDimenType(44, 4, 4, high_start_bit=26, high_bit_count=6),  # 着地冲击
         FourDimenType(48, 1, 5),  # 触地腾空比
@@ -264,6 +270,30 @@ STEP_CONFIG = _RecordConfig(
         FourDimenType(TYPE_RUNNING_POWER, 2, 6),
         FourDimenType(79, 2, 8),
         FourDimenType(80, 2, 8),
+    ],
+)
+
+# Outdoor cycling (proto 23) has its own summary and sample layout. Version 6
+# uses the packed distance channel in place of the two legacy fields.
+OUTDOOR_NO_STEP_CONFIG = _RecordConfig(
+    proto_types=frozenset({23}),
+    it_summary_types=(
+        OneDimenType(41, 1, 1),
+        OneDimenType(43, 4, 2),
+        OneDimenType(78, 4, 5),
+        OneDimenType(58, 2, 4),
+    ),
+    pause_init_types=(OneDimenType(0, 4, 1),),
+    data_valid_len={1: 2, 2: 2, 3: 3, 4: 3, 5: 3, 6: 3, 7: 4},
+    four_dimen_types=[
+        FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
+        FourDimenType(TYPE_HR, 1, 1),
+        FourDimenType(TYPE_HEIGHT_VALUE, 4, 6),
+        FourDimenType(TYPE_INTEGER_KM, 2, 6, high_start_bit=15, high_bit_count=1),
+        FourDimenType(TYPE_INTEGER_KM, 1, 1, high_start_bit=7, high_bit_count=1, max_support_version=5),
+        FourDimenType(TYPE_DISTANCE, 1, 1, max_support_version=5),
+        FourDimenType(TYPE_SPEED, 2, 3),
+        FourDimenType(TYPE_CYCLE_CADENCE, 1, 3),
     ],
 )
 
@@ -279,7 +309,7 @@ INDOOR_RUN_CONFIG = _RecordConfig(
         OneDimenType(78, 4, 8),
         OneDimenType(55, 2, 7),
     ),
-    data_valid_len={1: 2, 2: 2, 6: 4},
+    data_valid_len={1: 2, 2: 2, 3: 2, 4: 2, 5: 3, 6: 4, 7: 5, 8: 5, 9: 6, 10: 6},
     four_dimen_types=[
         FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
         FourDimenType(TYPE_HR, 1, 1),
@@ -316,14 +346,31 @@ FREE_TRAINING_CONFIG = _RecordConfig(
     ],
 )
 
-_RECORD_CONFIGS = (OUTDOOR_CONFIG, STEP_CONFIG, INDOOR_RUN_CONFIG, FREE_TRAINING_CONFIG)
+ELLIPTICAL_CONFIG = _RecordConfig(
+    proto_types=frozenset({11}),
+    it_summary_types=(OneDimenType(41, 1, 2),),
+    data_valid_len={1: 1, 2: 1, 3: 2},
+    four_dimen_types=[
+        FourDimenType(TYPE_CALORIES, 1, 1, high_start_bit=4, high_bit_count=4),
+        FourDimenType(TYPE_HR, 1, 1),
+        FourDimenType(TYPE_CADENCE, 1, 3),
+    ],
+)
 
-# 通道表按位置解析；valid_map 以 type_id 为键，重复通道（INTEGER_KM 新旧
-# 两种宽度并存）沿用上游语义：后出现的覆盖前者的有效性位。
+_RECORD_CONFIGS = (
+    OUTDOOR_CONFIG,
+    STEP_CONFIG,
+    OUTDOOR_NO_STEP_CONFIG,
+    INDOOR_RUN_CONFIG,
+    FREE_TRAINING_CONFIG,
+    ELLIPTICAL_CONFIG,
+)
 SUPPORTED_RECORD_PROTO_TYPES = frozenset().union(*(c.proto_types for c in _RECORD_CONFIGS))
 
 
-def parse_sport_record(decrypted: bytes, proto_type: int) -> list[tuple[int, list[dict[int, int]]]]:
+def parse_sport_record(
+    decrypted: bytes, proto_type: int, *, require_supported_version: bool = False
+) -> list[tuple[int, list[dict[int, int]]]]:
     """fileType=0 入口：按 proto_type 选择配置，解析秒级样本。
 
     返回 [(段绝对起始秒, [{TYPE_*: value}, ...]), ...]；段内 index i 的
@@ -339,6 +386,8 @@ def parse_sport_record(decrypted: bytes, proto_type: int) -> list[tuple[int, lis
     version = header_version(decrypted)
     data_valid_len = config.data_valid_len.get(version)
     if data_valid_len is None:
+        if require_supported_version:
+            raise FdsParseError(f"Unsupported FDS sport record format: proto_type={proto_type}, version={version}")
         logger.info(
             "Skipping FDS sport record: proto_type=%s version=%s has no dataValid length",
             proto_type,
@@ -353,7 +402,10 @@ def _parse_record_body(
     header: FdsHeader, config: _RecordConfig
 ) -> list[tuple[int, list[dict[int, int]]]]:
     version = header.version
-    valid_map = parse_four_dimen_valid(config.four_dimen_types, version, header.data_valid)
+    channels = [channel for channel in config.four_dimen_types if channel.supports(version)]
+    valid_map = parse_four_dimen_valid(channels, version, header.data_valid)
+    enabled_channels = [channel for channel in channels if valid_map[channel.type_id].exist]
+    record_bytes = sum(channel.byte_size for channel in enabled_channels)
     it_bytes = sum(
         t.byte_count for t in config.it_summary_types if t.support_version <= version
     )
@@ -369,34 +421,32 @@ def _parse_record_body(
         record_count, offset = read_uint(buf, offset, 4)
         start_time, offset = read_uint(buf, offset, 4)
         offset += it_bytes  # IT 摘要段对样本值无用，跳过
-        record_bytes = sum(
-            data_type.byte_size
-            for data_type in config.four_dimen_types
-            if data_type.support_version <= version
-            and valid_map[data_type.type_id].exist
-        )
         # Reject impossible counts before looping: a truncated/no-channel blob
         # must not allocate millions of empty samples or become cached as valid.
         if record_count and (
             not record_bytes or record_count > (len(buf) - offset) // record_bytes
         ):
-            raise FdsParseError("FDS sample count exceeds available record bytes")
+            heart_rate = valid_map.get(TYPE_HR)
+            heart_rate_marked = bool(heart_rate and heart_rate.exist and heart_rate.high)
+            raise FdsParseError(
+                "FDS sample count exceeds available record bytes. FDS layout "
+                f"proto={header.sport_type} version={version} validity_bytes={len(header.data_valid)} "
+                f"segment={len(segments) + 1} body_bytes={len(buf)} sample_offset={offset} "
+                f"samples={record_count} bytes_per_sample={record_bytes} "
+                f"remaining_bytes={len(buf) - offset} heart_rate_marked={heart_rate_marked}"
+            )
         records: list[dict[int, int]] = []
         for _ in range(record_count):
             record: dict[int, int] = {}
-            for data_type in config.four_dimen_types:
-                if data_type.support_version > version:
-                    continue
-                valid = valid_map.get(data_type.type_id)
-                if valid is None or not valid.exist:
-                    continue
-                if offset + data_type.byte_size > len(buf):
-                    break
+            for data_type in enabled_channels:
+                valid = valid_map[data_type.type_id]
                 value, offset = read_uint(buf, offset, data_type.byte_size)
                 if valid.high:
                     record[data_type.type_id] = extract_high_value(value, data_type)
             records.append(record)
         segments.append((start_time, records))
+    if offset != len(buf):
+        raise FdsParseError("FDS sport record has an incomplete trailing segment")
     return segments
 
 

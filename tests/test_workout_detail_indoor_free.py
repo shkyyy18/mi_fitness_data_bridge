@@ -60,8 +60,20 @@ def test_indoor_run_v6_roundtrip():
 
 def test_indoor_run_unknown_version_is_skipped():
     # Only versions with a known dataValid length are parsed; others are skipped, not guessed.
-    blob = _header(5, 3, bytes(3)) + struct.pack("<II", 0, REPORT_TIME)
+    blob = _header(11, 3, bytes(6)) + struct.pack("<II", 0, REPORT_TIME)
     assert parse_sport_record(blob, 3) == []
+
+
+def test_indoor_run_v9_reads_heart_rate_with_longer_validity_and_summary():
+    earlier = _indoor_run_v6([(120, 15, 114, 524)])
+    blob = _header(9, 3, bytes((0xCC, 0xCC, 0x8C, 0xCC, 0xCC, 0xC0)))
+    blob += earlier[12:25] + bytes(6)  # v7 and v8 add 2 and 4 summary bytes
+    blob += earlier[25:] + struct.pack("<HHH", 150, 175, 180)
+
+    (_, records), = parse_sport_record(blob, 3)
+    assert records[0][TYPE_HR] == 120
+    assert records[0][TYPE_PACE] == 524
+    assert records[0][80] == 180
 
 
 def test_indoor_run_truncated_blob_is_rejected():

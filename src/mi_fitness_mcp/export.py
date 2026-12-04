@@ -36,6 +36,9 @@ DATASETS: dict[str, tuple[str, str]] = {
 }
 
 
+JSON_EXPORT_COLUMNS = {"workouts": "source_metrics", "workout_detail": "source_channels"}
+
+
 def _chmod_private(path: Path, mode: int) -> None:
     """Restrict permissions on POSIX (Windows relies on ACLs instead)."""
     if os.name == "nt":
@@ -181,6 +184,10 @@ def export_database(
         target = output if output.suffix.lower() == ".json" else output / "mi_fitness_export.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         _chmod_private(target.parent, 0o700)
+        for name, column in JSON_EXPORT_COLUMNS.items():
+            for row in records.get(name, []):
+                if row.get(column) is not None:
+                    row[column] = json.loads(row[column])
         payload = {
             "schema_version": "1.0",
             "source": "mi_fitness_data_bridge",
